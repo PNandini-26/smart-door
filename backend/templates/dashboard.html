@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Smart Door Dashboard</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    .charts {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 2rem;
+      margin-top: 2rem;
+    }
+    .chart-container {
+      background: #fff;
+      padding: 1rem;
+      border-radius: 8px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.1);
+    }
+    canvas {
+      width: 100% !important;
+      height: 300px !important;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    table, th, td {
+      border: 1px solid #ccc;
+    }
+    th, td {
+      padding: 8px;
+      text-align: left;
+    }
+    thead {
+      background: #f5f5f5;
+    }
+     header {
+      width: 100%;
+      padding: 1rem 2rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      animation: slideDown 1s ease-out;
+    }
+
+    @keyframes slideDown {
+      from { transform: translateY(-50px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+
+    header h1 {
+      font-size: 2rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    header h1 img {
+      height: 40px;
+      width: 40px;
+    }
+
+    header a {
+      color: #fff;
+      text-decoration: none;
+      font-weight: 600;
+      transition: 0.3s;
+    }
+
+    header a:hover {
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+   <header>
+    <h1> SmartSystem</h1>
+     <nav>
+      <a href="{{ url_for('home') }}">Home </a>
+      <a href="{{ url_for('register') }}">Register 📝</a>
+    </nav>
+
+  </header>
+
+  <section class="dashboard">
+    <h2>Access Logs</h2>
+
+    <table id="logTable">
+      <thead>
+        <tr>
+          <th>Timestamp</th>
+          <th>Name</th>
+          <th>Status</th>
+          <th>Confidence</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+
+    <div class="charts">
+      <div class="chart-container">
+        <h3>Authorized vs Unauthorized</h3>
+        <canvas id="pieChart"></canvas>
+      </div>
+      <div class="chart-container">
+        <h3>Access Attempts per User</h3>
+        <canvas id="barChart"></canvas>
+      </div>
+      <div class="chart-container">
+        <h3>Confidence Over Time</h3>
+        <canvas id="lineChart"></canvas>
+      </div>
+      <div class="chart-container">
+        <h3>Confidence Distribution</h3>
+        <canvas id="histogramChart"></canvas>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    async function loadLogs() {
+      const res = await fetch("/get_logs");
+      const logs = await res.json();
+
+      const tbody = document.querySelector("#logTable tbody");
+      tbody.innerHTML = "";
+      logs.forEach(log => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${log.timestamp}</td>
+          <td>${log.name}</td>
+          <td>${log.status}</td>
+          <td>${log.confidence}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      renderCharts(logs);
+    }
+
+   function renderCharts(logs) {
+  if (!logs.length) return;
+
+  const authorized = logs.filter(l => l.status === "Authorized").length;
+  const unauthorized = logs.filter(l => l.status !== "Authorized").length;
+
+  const ctxPie = document.getElementById("pieChart").getContext("2d");
+  const ctxBar = document.getElementById("barChart").getContext("2d");
+  const ctxLine = document.getElementById("lineChart").getContext("2d");
+  const ctxHist = document.getElementById("histogramChart").getContext("2d");
+
+  // Destroy old charts safely
+  if (window.pieChart && typeof window.pieChart.destroy === "function") window.pieChart.destroy();
+  if (window.barChart && typeof window.barChart.destroy === "function") window.barChart.destroy();
+  if (window.lineChart && typeof window.lineChart.destroy === "function") window.lineChart.destroy();
+  if (window.histChart && typeof window.histChart.destroy === "function") window.histChart.destroy();
+
+  // Pie Chart
+  window.pieChart = new Chart(ctxPie, {
+    type: 'doughnut',
+    data: {
+      labels: ['Authorized', 'Unauthorized'],
+      datasets: [{ data: [authorized, unauthorized], backgroundColor: ['#4CAF50', '#F44336'] }]
+    },
+    options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+  });
+
+  // Bar Chart (Access Attempts per User)
+  const nameCounts = {};
+  logs.forEach(l => { nameCounts[l.name] = (nameCounts[l.name] || 0) + 1; });
+  window.barChart = new Chart(ctxBar, {
+    type: 'bar',
+    data: {
+      labels: Object.keys(nameCounts),
+      datasets: [{ label: 'Access Attempts', data: Object.values(nameCounts), backgroundColor: '#2196F3' }]
+    },
+    options: { scales: { y: { beginAtZero: true } }, responsive: true }
+  });
+
+  // Line Chart (Confidence over time)
+  window.lineChart = new Chart(ctxLine, {
+    type: 'line',
+    data: {
+      labels: logs.map(l => l.timestamp),
+      datasets: [{
+        label: 'Confidence (%)',
+        data: logs.map(l => parseFloat(l.confidence) || 0),
+        fill: false,
+        borderColor: '#FF9800',
+        tension: 0.3
+      }]
+    },
+    options: { responsive: true }
+  });
+
+  // Histogram (Confidence Distribution)
+  const bins = [0,20,40,60,80,100];
+  const histData = Array(bins.length-1).fill(0);
+  logs.forEach(l => {
+    const c = parseFloat(l.confidence) || 0;
+    for (let i=0; i<bins.length-1; i++) {
+      if(c >= bins[i] && c < bins[i+1]) histData[i]++;
+    }
+  });
+  window.histChart = new Chart(ctxHist, {
+    type: 'bar',
+    data: {
+      labels: bins.slice(0,-1).map((v,i)=>`${v}-${bins[i+1]}`),
+      datasets: [{ label: 'Confidence Distribution', data: histData, backgroundColor: '#8BC34A' }]
+    },
+    options: { scales: { y: { beginAtZero:true } }, responsive:true }
+  });
+}
+
+    loadLogs();
+    setInterval(loadLogs, 10000); // refresh every 10s
+  </script>
+</body>
+</html>
